@@ -27,6 +27,9 @@
           "token": "Token (optional)",
           "verify_ssl": "[%key:common::config_flow::data::verify_ssl%]"
         },
+        "data_description": {
+          "token": "Don't use the server's `PlexOnlineToken` from `Preferences.xml`. Doing so can make the server disappear from Plex apps. Choose **Link Plex account (recommended)** at the start of setup to get a separate token for Home Assistant."
+        },
         "title": "Manual Plex configuration"
       },
       "reconfigure": {
