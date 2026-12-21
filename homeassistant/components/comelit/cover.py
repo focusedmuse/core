@@ -178,8 +178,10 @@ class ComelitCoverEntity(ComelitBridgeBaseEntity, RestoreEntity, CoverEntity):
             self._start_movement(100 if self.is_opening else 0)
         elif not is_moving and self._movement_start is not None:
             self._end_movement()
-            if self._movement_target_position in (0, 100):
-                # Stopped on its own during full travel: end stop reached
+            # Only assume an end stop when the travel time is uncalibrated.
+            if self._movement_target_position in (0, 100) and self.unique_id not in (
+                self.coordinator.config_entry.options.get(CONF_TRAVEL_TIME, {})
+            ):
                 self._position = self._movement_target_position
         self._update_cover_position()
         super()._handle_coordinator_update()

@@ -642,16 +642,29 @@ async def test_cover_set_position_cancels_previous_timer(
     assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 100
 
 
+@pytest.mark.parametrize(
+    ("travel_time", "elapsed", "expected_position"),
+    [(None, SCAN_INTERVAL, 0), (21, SCAN_INTERVAL, 76), (21, 60, 0)],
+)
 async def test_cover_external_movement(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
     mock_serial_bridge: AsyncMock,
     mock_serial_bridge_config_entry: MockConfigEntry,
+    travel_time: int | None,
+    elapsed: int,
+    expected_position: int,
 ) -> None:
     """Test movements started outside Home Assistant are tracked."""
 
     mock_restore_cache(hass, [State(ENTITY_ID, CoverState.OPEN)])
     await setup_integration(hass, mock_serial_bridge_config_entry)
+
+    if travel_time is not None:
+        hass.config_entries.async_update_entry(
+            mock_serial_bridge_config_entry,
+            options={CONF_TRAVEL_TIME: {UNIQUE_ID: travel_time}},
+        )
 
     # Closed from the wall switch
     mock_serial_bridge.get_all_devices.return_value[COVER] = {
@@ -666,18 +679,21 @@ async def test_cover_external_movement(
     assert state.state == CoverState.CLOSING
     assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 100
 
-    # Reaches its end stop sooner than the default travel time estimates
+    # The bridge reports idle for both a wall switch stop and an end stop.
     mock_serial_bridge.get_all_devices.return_value[COVER] = {
         0: _cover_device(0, "Cover0"),
     }
 
-    freezer.tick(SCAN_INTERVAL)
+    freezer.tick(elapsed)
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
 
     assert (state := hass.states.get(ENTITY_ID))
-    assert state.state == CoverState.CLOSED
-    assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 0
+    assert state.state == (CoverState.OPEN if expected_position else CoverState.CLOSED)
+    assert (
+        state.attributes[CoverEntityStateAttribute.CURRENT_POSITION]
+        == expected_position
+    )
 
 
 async def test_cover_external_reversal(
