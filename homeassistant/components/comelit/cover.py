@@ -20,7 +20,12 @@ from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.util import dt as dt_util
 
-from .const import CONF_TRAVEL_TIME, DEFAULT_COVER_TRAVEL_TIME, ObjectClassType
+from .const import (
+    CONF_TRAVEL_TIME,
+    DEFAULT_COVER_TRAVEL_TIME,
+    SCAN_INTERVAL as POLL_INTERVAL_SECONDS,
+    ObjectClassType,
+)
 from .coordinator import ComelitConfigEntry, ComelitSerialBridge
 from .entity import ComelitBridgeBaseEntity
 from .utils import bridge_api_call, new_device_listener
@@ -76,6 +81,7 @@ class ComelitCoverEntity(ComelitBridgeBaseEntity, RestoreEntity, CoverEntity):
         # Device doesn't report position, so it is estimated from travel time
         self._position: int | None = None
         self._movement_start: datetime | None = None
+        self._started_externally = False
         self._movement_start_position = 0
         self._movement_target_position = 0
         self._position_timer: CALLBACK_TYPE | None = None
@@ -92,7 +98,7 @@ class ComelitCoverEntity(ComelitBridgeBaseEntity, RestoreEntity, CoverEntity):
             "float", travel_times.get(self.unique_id, DEFAULT_COVER_TRAVEL_TIME)
         )
 
-    def _update_cover_position(self) -> None:
+    def _update_cover_position(self, *, polled_stop: bool = False) -> None:
         """Update the estimated cover position attribute."""
         if self._movement_start is None:
             value = self._position
@@ -101,7 +107,16 @@ class ComelitCoverEntity(ComelitBridgeBaseEntity, RestoreEntity, CoverEntity):
             distance = abs(
                 self._movement_target_position - self._movement_start_position
             )
-            traveled = min(distance, elapsed / self._travel_time * 100)
+            travel_time = self._travel_time
+            # Polling can miss up to one interval at the start of travel.
+            if (
+                polled_stop
+                and self._started_externally
+                and elapsed + POLL_INTERVAL_SECONDS >= travel_time * distance / 100
+            ):
+                traveled: float = distance
+            else:
+                traveled = min(distance, elapsed / travel_time * 100)
             direction = (
                 1
                 if self._movement_target_position >= self._movement_start_position
@@ -110,7 +125,7 @@ class ComelitCoverEntity(ComelitBridgeBaseEntity, RestoreEntity, CoverEntity):
             value = round(self._movement_start_position + direction * traveled)
         self._attr_current_cover_position = value
 
-    def _start_movement(self, target: int) -> None:
+    def _start_movement(self, target: int, *, external: bool = False) -> None:
         """Record the start of a cover movement toward the given target."""
         self._cancel_position_timer()
         self._update_cover_position()
@@ -120,11 +135,12 @@ class ComelitCoverEntity(ComelitBridgeBaseEntity, RestoreEntity, CoverEntity):
         self._movement_start_position = start
         self._movement_target_position = target
         self._movement_start = dt_util.utcnow()
+        self._started_externally = external
 
-    def _end_movement(self) -> None:
+    def _end_movement(self, *, polled_stop: bool = False) -> None:
         """Freeze the estimated position at the end of a cover movement."""
         self._cancel_position_timer()
-        self._update_cover_position()
+        self._update_cover_position(polled_stop=polled_stop)
         self._position = self._attr_current_cover_position
         self._movement_start = None
 
@@ -175,9 +191,9 @@ class ComelitCoverEntity(ComelitBridgeBaseEntity, RestoreEntity, CoverEntity):
             self._movement_start is None or self._is_moving_away_from_target()
         ):
             # Movement started or reversed outside HA (wall switch, Comelit app)
-            self._start_movement(100 if self.is_opening else 0)
+            self._start_movement(100 if self.is_opening else 0, external=True)
         elif not is_moving and self._movement_start is not None:
-            self._end_movement()
+            self._end_movement(polled_stop=True)
             # Only assume an end stop when the travel time is uncalibrated.
             if self._movement_target_position in (0, 100) and self.unique_id not in (
                 self.coordinator.config_entry.options.get(CONF_TRAVEL_TIME, {})

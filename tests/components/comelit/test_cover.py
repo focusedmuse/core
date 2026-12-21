@@ -644,7 +644,14 @@ async def test_cover_set_position_cancels_previous_timer(
 
 @pytest.mark.parametrize(
     ("travel_time", "elapsed", "expected_position"),
-    [(None, SCAN_INTERVAL, 0), (21, SCAN_INTERVAL, 76), (21, 60, 0)],
+    [
+        (None, SCAN_INTERVAL, 0),
+        (21, SCAN_INTERVAL, 76),
+        (21, 15, 29),
+        (21, 16, 0),
+        (21, 20, 0),
+        (21, 60, 0),
+    ],
 )
 async def test_cover_external_movement(
     hass: HomeAssistant,
@@ -694,6 +701,37 @@ async def test_cover_external_movement(
         state.attributes[CoverEntityStateAttribute.CURRENT_POSITION]
         == expected_position
     )
+
+
+async def test_cover_known_start_external_stop(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_serial_bridge: AsyncMock,
+    mock_serial_bridge_config_entry: MockConfigEntry,
+) -> None:
+    """A close started by Home Assistant has no polling delay at the start."""
+    mock_restore_cache(hass, [State(ENTITY_ID, CoverState.OPEN)])
+    await setup_integration(hass, mock_serial_bridge_config_entry)
+    hass.config_entries.async_update_entry(
+        mock_serial_bridge_config_entry,
+        options={CONF_TRAVEL_TIME: {UNIQUE_ID: 21}},
+    )
+    await hass.services.async_call(
+        COVER_DOMAIN,
+        CoverService.CLOSE,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
+        blocking=True,
+    )
+
+    mock_serial_bridge.get_all_devices.return_value[COVER] = {
+        0: _cover_device(0, "Cover0"),
+    }
+    freezer.tick(20)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert (state := hass.states.get(ENTITY_ID))
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 5
 
 
 async def test_cover_external_reversal(
